@@ -1239,8 +1239,14 @@ func (m *Map) planEncodeDepth(oid uint32, format int16, value any, depth int) En
 		return m.planEncode(oid, format, value, depth)
 	}
 
+	// Bound memoized OIDs: any OID can produce a plan, e.g. a string in text format.
+	const maxMemoizedEncodePlanOIDs = 1024
+
 	oidMemo := m.memoizedEncodePlans[oid]
 	if oidMemo == nil {
+		if len(m.memoizedEncodePlans) >= maxMemoizedEncodePlanOIDs {
+			clear(m.memoizedEncodePlans)
+		}
 		oidMemo = make(map[reflect.Type][2]EncodePlan)
 		m.memoizedEncodePlans[oid] = oidMemo
 	}
