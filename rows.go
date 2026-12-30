@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -1104,6 +1105,11 @@ func scanNamedStructOneRowAddr[T, Mode any](row CollectableRow) (*T, error) {
 // Map from namedStructFieldMap -> *namedStructFields
 var namedStructFieldMap sync.Map
 
+// Bound the cache: column names are part of the key and may be dynamic.
+var namedStructFieldMapLen atomic.Int64
+
+const maxNamedStructFieldCacheEntries = 4096
+
 type namedStructFieldsKey struct {
 	t        reflect.Type
 	colNames string
@@ -1148,14 +1154,18 @@ func lookupNamedStructFields(
 		}
 	}
 
-	fieldsIface, _ := namedStructFieldMap.LoadOrStore(
-		key,
-		&namedStructFields{
-			fields:       fields,
-			missingField: missingField,
-			perRow:       fieldsNeedPerRowAlloc(t, fields),
-		},
-	)
+	nsf := &namedStructFields{
+		fields:       fields,
+		missingField: missingField,
+		perRow:       fieldsNeedPerRowAlloc(t, fields),
+	}
+	if namedStructFieldMapLen.Load() >= maxNamedStructFieldCacheEntries {
+		return nsf, nil
+	}
+	fieldsIface, loaded := namedStructFieldMap.LoadOrStore(key, nsf)
+	if !loaded {
+		namedStructFieldMapLen.Add(1)
+	}
 	return fieldsIface.(*namedStructFields), nil
 }
 
